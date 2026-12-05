@@ -218,6 +218,7 @@ def _run_specs_kernel(
         remaining = [p for p in sched.periods if p.accrual_end > spec.settlement_date]
         first_rem = remaining[0]
         p0 = first_rem.accrual_start
+        q0 = first_rem.ref_start
         t1 = first_rem.accrual_end
 
         yf_p0_s = year_fraction(
@@ -228,18 +229,26 @@ def _run_specs_kernel(
             ref_start=first_rem.ref_start,
             ref_end=first_rem.ref_end,
         )
-        yf_p0_t1 = year_fraction(
-            p0,
+        yf_q0_s = year_fraction(
+            q0,
+            spec.settlement_date,
+            spec.day_count,
+            frequency=spec.frequency,
+            ref_start=first_rem.ref_start,
+            ref_end=first_rem.ref_end,
+        )
+        yf_q0_t1 = year_fraction(
+            q0,
             t1,
             spec.day_count,
             frequency=spec.frequency,
             ref_start=first_rem.ref_start,
             ref_end=first_rem.ref_end,
         )
-        if yf_p0_t1 == Decimal(0):
-            a_frac = (spec.settlement_date - p0).days / float((t1 - p0).days)
+        if yf_q0_t1 == Decimal(0):
+            a_frac = (spec.settlement_date - q0).days / float((t1 - q0).days)
         else:
-            a_frac = float(yf_p0_s) / float(yf_p0_t1)
+            a_frac = float(yf_q0_s) / float(yf_q0_t1)
         w_frac = 1.0 - a_frac
 
         freqs[b_idx] = float(spec.frequency)
@@ -264,10 +273,12 @@ def _run_specs_kernel(
             if pay_days > bond_max_days:
                 bond_max_days = pay_days
 
-            cf_bond_idx_list.append(b_idx)
-            cf_amount_list.append(cf)
-            cf_exp_list.append(w_frac + float(i_cf))
-            cf_tau_list.append(pay_days / 365.0)
+            # Skip zero-amount intermediate coupons to avoid 0.0 * inf = NaN on ultra-long bonds.
+            if cf > 0.0 or i_cf == n_rem - 1:
+                cf_bond_idx_list.append(b_idx)
+                cf_amount_list.append(cf)
+                cf_exp_list.append(w_frac + float(i_cf))
+                cf_tau_list.append(pay_days / 365.0)
 
         extrapolated[b_idx] = bond_extrap
         max_tau_days[b_idx] = bond_max_days
@@ -299,140 +310,141 @@ def _run_specs_kernel(
     curve_rates = np.array(curve.rates_float, dtype=np.float64)
     cf_zrate = np.interp(cf_tau, curve_tenors, curve_rates, left=curve_rates[0], right=curve_rates[-1])
 
-    # Curve prices at s = 0 for all active bonds.
-    cf_df0 = np.where(cf_tau <= 0.0, 1.0, np.exp(-cf_zrate * cf_tau))
-    curve_dirty = np.bincount(cf_bond_idx, weights=cf_amount * cf_df0, minlength=k_bonds)
-    curve_clean = curve_dirty - accrued
+    with np.errstate(over="ignore", under="ignore"):
+        # Curve prices at s = 0 for all active bonds.
+        cf_df0 = np.where(cf_tau <= 0.0, 1.0, np.exp(-cf_zrate * cf_tau))
+        curve_dirty = np.bincount(cf_bond_idx, weights=cf_amount * cf_df0, minlength=k_bonds)
+        curve_clean = curve_dirty - accrued
 
-    # Solve yield for price-quoted active bonds via vectorized bisection.
-    yields = np.full(k_bonds, np.nan, dtype=np.float64)
-    has_yield_quote = active_bond & (quote_kind == 1)
-    yields[has_yield_quote] = quote_val[has_yield_quote]
+        # Solve yield for price-quoted active bonds via vectorized bisection.
+        yields = np.full(k_bonds, np.nan, dtype=np.float64)
+        has_yield_quote = active_bond & (quote_kind == 1)
+        yields[has_yield_quote] = quote_val[has_yield_quote]
 
-    pq_indices = np.flatnonzero(active_bond & (quote_kind == 2))
-    if pq_indices.size > 0:
-        pq_targets = quote_val[pq_indices] + accrued[pq_indices]
-        nonpos = pq_targets <= 0.0
-        if np.any(nonpos):
-            for local_i in np.flatnonzero(nonpos):
-                b_i = int(pq_indices[local_i])
-                active_bond[b_i] = False
-                row_err_code[b_i] = ErrorCode.NONPOSITIVE_PRICE
-                row_err_msg[b_i] = f"Implied dirty price must be > 0, got {pq_targets[local_i]}"
-            pq_indices = pq_indices[~nonpos]
-            pq_targets = pq_targets[~nonpos]
+        pq_indices = np.flatnonzero(active_bond & (quote_kind == 2))
+        if pq_indices.size > 0:
+            pq_targets = quote_val[pq_indices] + accrued[pq_indices]
+            nonpos = pq_targets <= 0.0
+            if np.any(nonpos):
+                for local_i in np.flatnonzero(nonpos):
+                    b_i = int(pq_indices[local_i])
+                    active_bond[b_i] = False
+                    row_err_code[b_i] = ErrorCode.NONPOSITIVE_PRICE
+                    row_err_msg[b_i] = f"Implied dirty price must be > 0, got {pq_targets[local_i]}"
+                pq_indices = pq_indices[~nonpos]
+                pq_targets = pq_targets[~nonpos]
 
-    if pq_indices.size > 0:
-        pq_remap = np.full(k_bonds, -1, dtype=np.int64)
-        pq_remap[pq_indices] = np.arange(pq_indices.size, dtype=np.int64)
-        pq_cf_mask = pq_remap[cf_bond_idx] >= 0
-        pq_cf_bidx = pq_remap[cf_bond_idx[pq_cf_mask]]
-        pq_cf_amt = cf_amount[pq_cf_mask]
-        pq_cf_exp = cf_exp[pq_cf_mask]
-        pq_freqs = freqs[pq_indices]
-        n_pq = pq_indices.size
+        if pq_indices.size > 0:
+            pq_remap = np.full(k_bonds, -1, dtype=np.int64)
+            pq_remap[pq_indices] = np.arange(pq_indices.size, dtype=np.int64)
+            pq_cf_mask = pq_remap[cf_bond_idx] >= 0
+            pq_cf_bidx = pq_remap[cf_bond_idx[pq_cf_mask]]
+            pq_cf_amt = cf_amount[pq_cf_mask]
+            pq_cf_exp = cf_exp[pq_cf_mask]
+            pq_freqs = freqs[pq_indices]
+            n_pq = pq_indices.size
 
-        def eval_pq_dirty(y_vec: np.ndarray) -> np.ndarray:
-            bases = 1.0 + y_vec[pq_cf_bidx] / pq_freqs[pq_cf_bidx]
-            pvs = pq_cf_amt * np.power(bases, -pq_cf_exp)
-            return np.bincount(pq_cf_bidx, weights=pvs, minlength=n_pq)
+            def eval_pq_dirty(y_vec: np.ndarray) -> np.ndarray:
+                bases = 1.0 + y_vec[pq_cf_bidx] / pq_freqs[pq_cf_bidx]
+                pvs = pq_cf_amt * np.power(bases, -pq_cf_exp)
+                return np.bincount(pq_cf_bidx, weights=pvs, minlength=n_pq)
 
-        pq_roots, pq_ok, pq_codes, pq_msgs = _bisect_vectorized(eval_pq_dirty, pq_targets)
-        for local_i, b_i in enumerate(pq_indices):
-            if pq_ok[local_i]:
-                yields[b_i] = pq_roots[local_i]
-            else:
-                active_bond[b_i] = False
-                row_err_code[b_i] = pq_codes[local_i]
-                row_err_msg[b_i] = pq_msgs[local_i]
+            pq_roots, pq_ok, pq_codes, pq_msgs = _bisect_vectorized(eval_pq_dirty, pq_targets)
+            for local_i, b_i in enumerate(pq_indices):
+                if pq_ok[local_i]:
+                    yields[b_i] = pq_roots[local_i]
+                else:
+                    active_bond[b_i] = False
+                    row_err_code[b_i] = pq_codes[local_i]
+                    row_err_msg[b_i] = pq_msgs[local_i]
 
-    # Compute yield-based prices and risk measures for all active quoted bonds.
-    quoted_active = active_bond & (quote_kind > 0)
-    dirty = np.full(k_bonds, np.nan, dtype=np.float64)
-    clean = np.full(k_bonds, np.nan, dtype=np.float64)
-    mac_dur = np.full(k_bonds, np.nan, dtype=np.float64)
-    mod_dur = np.full(k_bonds, np.nan, dtype=np.float64)
-    convexity = np.full(k_bonds, np.nan, dtype=np.float64)
-    dv01 = np.full(k_bonds, np.nan, dtype=np.float64)
+        # Compute yield-based prices and risk measures for all active quoted bonds.
+        quoted_active = active_bond & (quote_kind > 0)
+        dirty = np.full(k_bonds, np.nan, dtype=np.float64)
+        clean = np.full(k_bonds, np.nan, dtype=np.float64)
+        mac_dur = np.full(k_bonds, np.nan, dtype=np.float64)
+        mod_dur = np.full(k_bonds, np.nan, dtype=np.float64)
+        convexity = np.full(k_bonds, np.nan, dtype=np.float64)
+        dv01 = np.full(k_bonds, np.nan, dtype=np.float64)
 
-    q_indices = np.flatnonzero(quoted_active)
-    if q_indices.size > 0:
-        q_remap = np.full(k_bonds, -1, dtype=np.int64)
-        q_remap[q_indices] = np.arange(q_indices.size, dtype=np.int64)
-        q_cf_mask = q_remap[cf_bond_idx] >= 0
-        q_cf_bidx = q_remap[cf_bond_idx[q_cf_mask]]
-        q_cf_amt = cf_amount[q_cf_mask]
-        q_cf_exp = cf_exp[q_cf_mask]
-        q_freqs = freqs[q_indices]
-        q_y = yields[q_indices]
-        n_q = q_indices.size
+        q_indices = np.flatnonzero(quoted_active)
+        if q_indices.size > 0:
+            q_remap = np.full(k_bonds, -1, dtype=np.int64)
+            q_remap[q_indices] = np.arange(q_indices.size, dtype=np.int64)
+            q_cf_mask = q_remap[cf_bond_idx] >= 0
+            q_cf_bidx = q_remap[cf_bond_idx[q_cf_mask]]
+            q_cf_amt = cf_amount[q_cf_mask]
+            q_cf_exp = cf_exp[q_cf_mask]
+            q_freqs = freqs[q_indices]
+            q_y = yields[q_indices]
+            n_q = q_indices.size
 
-        q_base = 1.0 + q_y / q_freqs
-        cf_base = q_base[q_cf_bidx]
-        cf_pv = q_cf_amt * np.power(cf_base, -q_cf_exp)
-        q_dirty = np.bincount(q_cf_bidx, weights=cf_pv, minlength=n_q)
-        q_weighted = np.bincount(
-            q_cf_bidx,
-            weights=(q_cf_exp / q_freqs[q_cf_bidx]) * cf_pv,
-            minlength=n_q,
+            q_base = 1.0 + q_y / q_freqs
+            cf_base = q_base[q_cf_bidx]
+            cf_pv = q_cf_amt * np.power(cf_base, -q_cf_exp)
+            q_dirty = np.bincount(q_cf_bidx, weights=cf_pv, minlength=n_q)
+            q_weighted = np.bincount(
+                q_cf_bidx,
+                weights=(q_cf_exp / q_freqs[q_cf_bidx]) * cf_pv,
+                minlength=n_q,
+            )
+            q_conv_num = np.bincount(
+                q_cf_bidx,
+                weights=(q_cf_exp * (q_cf_exp + 1.0) / (q_freqs[q_cf_bidx] ** 2))
+                * q_cf_amt
+                * np.power(cf_base, -(q_cf_exp + 2.0)),
+                minlength=n_q,
+            )
+            q_mac = q_weighted / q_dirty
+            q_mod = q_mac / q_base
+            q_conv = q_conv_num / q_dirty
+            q_dv01 = q_mod * q_dirty * 1e-4
+
+            dirty[q_indices] = q_dirty
+            clean[q_indices] = q_dirty - accrued[q_indices]
+            mac_dur[q_indices] = q_mac
+            mod_dur[q_indices] = q_mod
+            convexity[q_indices] = q_conv
+            dv01[q_indices] = q_dv01
+
+        # Z-spread for active quoted bonds.
+        z_spread = np.full(k_bonds, np.nan, dtype=np.float64)
+        has_pos_tau = (
+            np.bincount(cf_bond_idx, weights=(cf_tau > 0.0).astype(np.float64), minlength=k_bonds) > 0.0
         )
-        q_conv_num = np.bincount(
-            q_cf_bidx,
-            weights=(q_cf_exp * (q_cf_exp + 1.0) / (q_freqs[q_cf_bidx] ** 2))
-            * q_cf_amt
-            * np.power(cf_base, -(q_cf_exp + 2.0)),
-            minlength=n_q,
-        )
-        q_mac = q_weighted / q_dirty
-        q_mod = q_mac / q_base
-        q_conv = q_conv_num / q_dirty
-        q_dv01 = q_mod * q_dirty * 1e-4
+        if q_indices.size > 0:
+            no_pos_tau = ~has_pos_tau[q_indices]
+            if np.any(no_pos_tau):
+                for local_i in np.flatnonzero(no_pos_tau):
+                    b_i = int(q_indices[local_i])
+                    active_bond[b_i] = False
+                    row_err_code[b_i] = ErrorCode.SOLVER_NOT_BRACKETED
+                    row_err_msg[b_i] = "Cannot solve Z-spread: all adjusted payment dates have tau_i <= 0"
+                q_indices = q_indices[~no_pos_tau]
 
-        dirty[q_indices] = q_dirty
-        clean[q_indices] = q_dirty - accrued[q_indices]
-        mac_dur[q_indices] = q_mac
-        mod_dur[q_indices] = q_mod
-        convexity[q_indices] = q_conv
-        dv01[q_indices] = q_dv01
+        if q_indices.size > 0:
+            z_remap = np.full(k_bonds, -1, dtype=np.int64)
+            z_remap[q_indices] = np.arange(q_indices.size, dtype=np.int64)
+            z_cf_mask = z_remap[cf_bond_idx] >= 0
+            z_cf_bidx = z_remap[cf_bond_idx[z_cf_mask]]
+            z_cf_amt = cf_amount[z_cf_mask]
+            z_cf_tau = cf_tau[z_cf_mask]
+            z_cf_rate = cf_zrate[z_cf_mask]
+            z_pos_tau = z_cf_tau > 0.0
+            n_z = q_indices.size
 
-    # Z-spread for active quoted bonds.
-    z_spread = np.full(k_bonds, np.nan, dtype=np.float64)
-    has_pos_tau = (
-        np.bincount(cf_bond_idx, weights=(cf_tau > 0.0).astype(np.float64), minlength=k_bonds) > 0.0
-    )
-    if q_indices.size > 0:
-        no_pos_tau = ~has_pos_tau[q_indices]
-        if np.any(no_pos_tau):
-            for local_i in np.flatnonzero(no_pos_tau):
-                b_i = int(q_indices[local_i])
-                active_bond[b_i] = False
-                row_err_code[b_i] = ErrorCode.SOLVER_NOT_BRACKETED
-                row_err_msg[b_i] = "Cannot solve Z-spread: all adjusted payment dates have tau_i <= 0"
-            q_indices = q_indices[~no_pos_tau]
+            def eval_z_dirty(s_vec: np.ndarray) -> np.ndarray:
+                dfs = np.where(z_pos_tau, np.exp(-(z_cf_rate + s_vec[z_cf_bidx]) * z_cf_tau), 1.0)
+                return np.bincount(z_cf_bidx, weights=z_cf_amt * dfs, minlength=n_z)
 
-    if q_indices.size > 0:
-        z_remap = np.full(k_bonds, -1, dtype=np.int64)
-        z_remap[q_indices] = np.arange(q_indices.size, dtype=np.int64)
-        z_cf_mask = z_remap[cf_bond_idx] >= 0
-        z_cf_bidx = z_remap[cf_bond_idx[z_cf_mask]]
-        z_cf_amt = cf_amount[z_cf_mask]
-        z_cf_tau = cf_tau[z_cf_mask]
-        z_cf_rate = cf_zrate[z_cf_mask]
-        z_pos_tau = z_cf_tau > 0.0
-        n_z = q_indices.size
-
-        def eval_z_dirty(s_vec: np.ndarray) -> np.ndarray:
-            dfs = np.where(z_pos_tau, np.exp(-(z_cf_rate + s_vec[z_cf_bidx]) * z_cf_tau), 1.0)
-            return np.bincount(z_cf_bidx, weights=z_cf_amt * dfs, minlength=n_z)
-
-        z_roots, z_ok, z_codes, z_msgs = _bisect_vectorized(eval_z_dirty, dirty[q_indices])
-        for local_i, b_i in enumerate(q_indices):
-            if z_ok[local_i]:
-                z_spread[b_i] = z_roots[local_i]
-            else:
-                active_bond[b_i] = False
-                row_err_code[b_i] = z_codes[local_i]
-                row_err_msg[b_i] = z_msgs[local_i]
+            z_roots, z_ok, z_codes, z_msgs = _bisect_vectorized(eval_z_dirty, dirty[q_indices])
+            for local_i, b_i in enumerate(q_indices):
+                if z_ok[local_i]:
+                    z_spread[b_i] = z_roots[local_i]
+                else:
+                    active_bond[b_i] = False
+                    row_err_code[b_i] = z_codes[local_i]
+                    row_err_msg[b_i] = z_msgs[local_i]
 
     t_solve_end = time.perf_counter()
 

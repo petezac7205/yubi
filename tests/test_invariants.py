@@ -148,8 +148,9 @@ def test_round_trip_monotonicity_and_risk_invariants(
     first_rem = rem[0]
     with localcontext() as ctx:
         ctx.prec = DECIMAL_PREC
-        yf_s = year_fraction(first_rem.accrual_start, settle, dc, frequency=freq, ref_start=first_rem.ref_start, ref_end=first_rem.ref_end)
-        yf_t1 = year_fraction(first_rem.accrual_start, first_rem.accrual_end, dc, frequency=freq, ref_start=first_rem.ref_start, ref_end=first_rem.ref_end)
+        q0 = first_rem.ref_start
+        yf_s = year_fraction(q0, settle, dc, frequency=freq, ref_start=first_rem.ref_start, ref_end=first_rem.ref_end)
+        yf_t1 = year_fraction(q0, first_rem.accrual_end, dc, frequency=freq, ref_start=first_rem.ref_start, ref_end=first_rem.ref_end)
         w = Decimal(1) - (yf_s / yf_t1 if yf_t1 != 0 else Decimal(0))
         t_n = w + Decimal(len(rem) - 1)
         assert res.macaulay_duration <= t_n / Decimal(freq) + Decimal("1e-12")

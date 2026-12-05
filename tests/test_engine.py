@@ -226,3 +226,29 @@ def test_vectorized_bisect_not_converged() -> None:
     )
     assert not ok[0]
     assert codes[0] == ErrorCode.SOLVER_NOT_CONVERGED
+
+
+def test_ultra_long_zero_coupon_no_overflow_warnings_or_nan() -> None:
+    import warnings
+
+    curve = _sample_curve()
+    ultra_long = BondSpec(
+        bond_id="LONG_9999_ZC",
+        issue_date=date(2024, 1, 15),
+        maturity_date=date(9999, 1, 15),
+        coupon_rate=Decimal("0"),
+        frequency=12,
+        day_count=DayCount.ACT_365F,
+        settlement_date=date(2025, 1, 15),
+        quote_clean_price=Decimal("50.0"),
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        rows = price_batch_specs([ultra_long], curve, strict_curve=False)
+
+    runtime_warnings = [w for w in caught if issubclass(w.category, RuntimeWarning)]
+    assert runtime_warnings == []
+    assert len(rows) == 1
+    assert rows[0].status == "OK"
+    assert rows[0].yield_rate is not None and np.isfinite(rows[0].yield_rate)
+    assert rows[0].z_spread is not None and np.isfinite(rows[0].z_spread)

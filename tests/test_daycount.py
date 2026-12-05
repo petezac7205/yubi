@@ -63,9 +63,8 @@ from bondpricer.daycount import DECIMAL_PREC, DayCount, days_30u_360, year_fract
         #   Rule 3: d2=28 != 31 -> skip.
         #   Rule 4: d1=31 -> d1 = 30; d2 remains 28.
         #   Days = 360*(2023-2022) + 30*(2-8) + (28-30) = 178.
-        #   Excel discrepancy note: Excel DAYS360(DATE(2022,8,31), DATE(2023,2,28), FALSE)
-        #   treats any month-end d2 as 30 when d1 >= 30 and returns 180; our implementation
-        #   follows the exact four sequential rules above and returns 178.
+        #   Note: spreadsheet DAYS360(..., FALSE) handles end-of-February differently;
+        #   our implementation follows the exact four sequential rules above (178 days).
         (date(2022, 8, 31), date(2023, 2, 28), 178),
     ],
 )

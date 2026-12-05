@@ -30,11 +30,10 @@ def days_30u_360(start: date, end: date) -> int:
       3. If d2 == 31 and d1 >= 30, d2 = 30.
       4. If d1 == 31, d1 = 30.
 
-    Note: The sequential rules above are authoritative. Spreadsheet
-    `DAYS360(start, end, FALSE)` can differ when `end` is the last day of
-    February and `start` is not in February (for example, 2022-08-31 to
-    2023-02-28 gives 178 days under rules 1-4, whereas Excel DAYS360 adjusts
-    2023-02-28 to 30 and returns 180).
+    Note: The sequential rules above are authoritative and treat hand-derived
+    values as the source of truth; spreadsheet `DAYS360(start, end, FALSE)`
+    uses slightly different month-end February rules on non-Feb-to-Feb spans
+    such as 2022-08-31 to 2023-02-28.
     """
     if end < start:
         raise ValueError(f"end date {end} must be >= start date {start}")

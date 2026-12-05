@@ -103,6 +103,7 @@ def price_bond_reference(
         remaining = [p for p in sched.periods if p.accrual_end > spec.settlement_date]
         first_rem = remaining[0]
         p0 = first_rem.accrual_start
+        q0 = first_rem.ref_start
         t1 = first_rem.accrual_end
 
         yf_p0_s = year_fraction(
@@ -113,8 +114,16 @@ def price_bond_reference(
             ref_start=first_rem.ref_start,
             ref_end=first_rem.ref_end,
         )
-        yf_p0_t1 = year_fraction(
-            p0,
+        yf_q0_s = year_fraction(
+            q0,
+            spec.settlement_date,
+            spec.day_count,
+            frequency=spec.frequency,
+            ref_start=first_rem.ref_start,
+            ref_end=first_rem.ref_end,
+        )
+        yf_q0_t1 = year_fraction(
+            q0,
             t1,
             spec.day_count,
             frequency=spec.frequency,
@@ -122,11 +131,11 @@ def price_bond_reference(
             ref_end=first_rem.ref_end,
         )
 
-        # Guard a 1-day 30th-to-31st 30U/360 stub where yf_p0_t1 == 0.
-        if yf_p0_t1 == Decimal(0):
-            a_frac = Decimal((spec.settlement_date - p0).days) / Decimal((t1 - p0).days)
+        # Guard a degenerate 30U/360 span where yf_q0_t1 == 0.
+        if yf_q0_t1 == Decimal(0):
+            a_frac = Decimal((spec.settlement_date - q0).days) / Decimal((t1 - q0).days)
         else:
-            a_frac = yf_p0_s / yf_p0_t1
+            a_frac = yf_q0_s / yf_q0_t1
         w_frac = Decimal(1) - a_frac
 
         accrued = Decimal(100) * spec.coupon_rate * yf_p0_s

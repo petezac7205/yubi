@@ -114,10 +114,13 @@ def test_hand_derived_act_365f_one_remaining_period() -> None:
 
 def test_hand_derived_act_act_icma_and_stub() -> None:
     # Short first stub: issue=2024-04-01, maturity=2025-07-15, f=2, rate=6%, settle=2024-05-01, y=6%.
-    # Notional ref [2024-01-15, 2024-07-15] = 182 days.
+    # Notional ref [2024-01-15, 2024-07-15] = 182 days (q0 = 2024-01-15, T1 = 2024-07-15).
     # Stub [2024-04-01, 2024-07-15] = 105 days -> yf(P0, T1) = 105/364.
-    # Accrued [2024-04-01, 2024-05-01] = 30 days -> yf(P0, S) = 30/364 -> a = 30/105 = 2/7, w = 5/7.
+    # Accrued [2024-04-01, 2024-05-01] = 30 days -> yf(P0, S) = 30/364 -> accrued = 100 * 0.06 * 30/364.
+    # Discount exponent uses notional full period [q0, T1]:
+    #   [2024-01-15, 2024-05-01] = 16 + 29 + 31 + 30 + 1 = 107 days -> a = 107/182, w = 75/182.
     # First stub coupon CF1 = 100 * 0.06 * (105/364).
+    # Dirty = 100.49912099790512, Clean = 100.00461550339963.
     spec = BondSpec(
         bond_id="T_ICMA_STUB",
         issue_date=date(2024, 4, 1),
@@ -133,11 +136,11 @@ def test_hand_derived_act_act_icma_and_stub() -> None:
 
     with localcontext() as ctx:
         ctx.prec = DECIMAL_PREC
-        yf_s = Decimal(30) / Decimal(364)
-        yf_t1 = Decimal(105) / Decimal(364)
-        w = Decimal(1) - yf_s / yf_t1
-        expected_accrued = Decimal(100) * Decimal("0.06") * yf_s
-        cf1 = Decimal(100) * Decimal("0.06") * yf_t1
+        yf_p0_s = Decimal(30) / Decimal(364)
+        yf_p0_t1 = Decimal(105) / Decimal(364)
+        w = Decimal(75) / Decimal(182)
+        expected_accrued = Decimal(100) * Decimal("0.06") * yf_p0_s
+        cf1 = Decimal(100) * Decimal("0.06") * yf_p0_t1
         cf2 = Decimal(3)
         cf3 = Decimal(103)
         base = Decimal("1.03")
@@ -146,9 +149,50 @@ def test_hand_derived_act_act_icma_and_stub() -> None:
             + cf2 / (base ** (w + Decimal(1)))
             + cf3 / (base ** (w + Decimal(2)))
         )
+        expected_clean = expected_dirty - expected_accrued
 
         assert abs(res.accrued - expected_accrued) <= Decimal("1e-48")
         assert abs(res.dirty_price - expected_dirty) <= Decimal("1e-46")
+        assert abs(res.clean_price - expected_clean) <= Decimal("1e-46")
+        assert abs(res.dirty_price - Decimal("100.49912099790512")) <= Decimal("1e-14")
+        assert abs(res.clean_price - Decimal("100.00461550339963")) <= Decimal("1e-14")
+
+
+def test_short_first_stub_settlement_regression_ref_and_batch() -> None:
+    from bondpricer.engine import price_batch_specs
+
+    # Regression: settlement inside a short first stub must measure discount exponent w
+    # from notional ref_start (2024-01-15), while accrued measures from issue_date (2024-04-01).
+    curve = _flat_curve("0.05")
+    spec_y = BondSpec(
+        bond_id="STUB_REG_Y",
+        issue_date=date(2024, 4, 1),
+        maturity_date=date(2025, 7, 15),
+        coupon_rate=Decimal("0.06"),
+        frequency=2,
+        day_count=DayCount.ACT_ACT_ICMA,
+        settlement_date=date(2024, 5, 1),
+        quote_yield=Decimal("0.06"),
+    )
+    spec_p = BondSpec(
+        bond_id="STUB_REG_P",
+        issue_date=date(2024, 4, 1),
+        maturity_date=date(2025, 7, 15),
+        coupon_rate=Decimal("0.06"),
+        frequency=2,
+        day_count=DayCount.ACT_ACT_ICMA,
+        settlement_date=date(2024, 5, 1),
+        quote_clean_price=Decimal("100.00461550339963"),
+    )
+    ref_y = price_bond_reference(spec_y, curve)
+    ref_p = price_bond_reference(spec_p, curve)
+    batch_rows = price_batch_specs([spec_y, spec_p], curve)
+
+    assert abs(ref_y.dirty_price - Decimal("100.49912099790512")) <= Decimal("1e-14")
+    assert abs(ref_p.yield_rate - Decimal("0.06")) <= Decimal("1e-11")
+    assert abs(batch_rows[0].dirty_price - float(ref_y.dirty_price)) <= 1e-12
+    assert abs(batch_rows[0].clean_price - float(ref_y.clean_price)) <= 1e-12
+    assert abs(batch_rows[1].yield_rate - 0.06) <= 1e-11
 
 
 def test_zero_coupon_settlement_on_coupon_date_and_negative_yield() -> None:
