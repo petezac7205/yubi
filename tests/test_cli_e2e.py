@@ -128,3 +128,8 @@ def test_cli_fatal_errors_return_exit_code_2(tmp_path: Path) -> None:
     bad_curve.write_text("tenor_years,zero_rate\n1.0,0.05\n0.5,0.04\n", encoding="utf-8")
     rc_curve = main(["price", "--curve", str(bad_curve), "--out", str(tmp_path / "out")])
     assert rc_curve == 2
+
+    missing_col_bonds = tmp_path / "missing_col.csv"
+    missing_col_bonds.write_text("bond_id,issue_date\nB1,2024-01-01\n", encoding="utf-8")
+    rc_col = main(["price", "--bonds", str(missing_col_bonds), "--out", str(tmp_path / "out")])
+    assert rc_col == 2

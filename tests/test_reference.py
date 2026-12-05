@@ -258,6 +258,21 @@ def test_curve_z_spread_extrapolation_and_no_quote() -> None:
         ctx.prec = DECIMAL_PREC
         assert abs(res.clean_price - Decimal("99.50")) <= Decimal("1e-9")
         assert res.z_spread is not None
+        from bondpricer.schedule import generate_schedule, period_coupon
+
+        sched = generate_schedule(
+            spec.issue_date, spec.maturity_date, spec.frequency, eom=spec.eom, adjustment=spec.adjustment
+        )
+        rem = [p for p in sched.periods if p.accrual_end > spec.settlement_date]
+        recomputed_dirty = Decimal(0)
+        for idx, period in enumerate(rem):
+            cf = period_coupon(period, spec.coupon_rate, spec.frequency, spec.day_count)
+            if idx == len(rem) - 1:
+                cf += Decimal(100)
+            tau = Decimal(max(0, (period.payment_date - spec.settlement_date).days)) / Decimal(365)
+            df, _ = curve.discount_factor(tau, spread=res.z_spread)
+            recomputed_dirty += cf * df
+        assert abs(recomputed_dirty - res.dirty_price) <= Decimal("1e-9")
 
     # Strict mode turns extrapolation into CURVE_RANGE_EXCEEDED error.
     res_strict = price_bond_reference(spec, curve, strict_curve=True)

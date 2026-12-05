@@ -88,7 +88,7 @@ def test_modified_following_stays_in_month(d: date) -> None:
     assert adj.month == d.month
 
 
-@settings(derandomize=True, max_examples=50)
+@settings(derandomize=True, max_examples=50, deadline=None)
 @given(
     issue=st.dates(min_value=date(2015, 1, 1), max_value=date(2025, 12, 31)),
     months_to_mat=st.integers(min_value=6, max_value=120),

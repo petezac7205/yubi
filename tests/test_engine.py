@@ -101,6 +101,9 @@ def test_parity_with_decimal_reference_600_seeded_bonds() -> None:
     max_d_yield = 0.0
     max_d_zspread = 0.0
     max_d_curve_dirty = 0.0
+    max_d_mac = 0.0
+    max_d_mod = 0.0
+    max_d_conv = 0.0
     max_d_dv01 = 0.0
 
     ok_count = 0
@@ -123,6 +126,9 @@ def test_parity_with_decimal_reference_600_seeded_bonds() -> None:
                 max_d_dirty = max(max_d_dirty, abs(b.dirty_price - float(r.dirty_price)))
                 max_d_yield = max(max_d_yield, abs(b.yield_rate - float(r.yield_rate)))
                 max_d_zspread = max(max_d_zspread, abs(b.z_spread - float(r.z_spread)))
+                max_d_mac = max(max_d_mac, abs(b.macaulay_duration - float(r.macaulay_duration)))
+                max_d_mod = max(max_d_mod, abs(b.modified_duration - float(r.modified_duration)))
+                max_d_conv = max(max_d_conv, abs(b.convexity - float(r.convexity)))
                 max_d_dv01 = max(max_d_dv01, abs(b.dv01 - float(r.dv01)))
             else:
                 assert b.clean_price is None
@@ -136,6 +142,9 @@ def test_parity_with_decimal_reference_600_seeded_bonds() -> None:
     assert max_d_curve_dirty <= 1e-9, f"max |dCurveDirty|={max_d_curve_dirty}"
     assert max_d_yield <= 1e-10, f"max |dYield|={max_d_yield}"
     assert max_d_zspread <= 1e-10, f"max |dZspread|={max_d_zspread}"
+    assert max_d_mac <= 1e-9, f"max |dMac|={max_d_mac}"
+    assert max_d_mod <= 1e-9, f"max |dMod|={max_d_mod}"
+    assert max_d_conv <= 1e-7, f"max |dConv|={max_d_conv}"
     assert max_d_dv01 <= 1e-10, f"max |dDV01|={max_d_dv01}"
 
 
