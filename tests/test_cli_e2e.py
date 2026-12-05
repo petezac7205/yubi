@@ -1,16 +1,18 @@
-"""End-to-end CLI smoke tests."""
+"""End-to-end CLI tests across bundled and generated datasets."""
 
 import csv
 import json
 from pathlib import Path
 
 from bondpricer.cli import main
+from bondpricer.io import OUTPUT_COLUMNS
+from bondpricer.sample_data.generator import write_sample_dataset
 
 
-def test_cli_price_and_demand_smoke(tmp_path: Path) -> None:
+def test_cli_price_bundled_2000_bonds_e2e(tmp_path: Path) -> None:
     out_dir = tmp_path / "out"
-    rc_price = main(["price", "--out", str(out_dir)])
-    assert rc_price == 0
+    rc = main(["price", "--out", str(out_dir)])
+    assert rc == 0
 
     results_csv = out_dir / "results.csv"
     summary_json = out_dir / "summary.json"
@@ -18,17 +20,77 @@ def test_cli_price_and_demand_smoke(tmp_path: Path) -> None:
     assert summary_json.is_file()
 
     with results_csv.open("r", encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    assert [r["bond_id"] for r in rows] == ["BOND_001", "BOND_002"]
+        reader = csv.DictReader(handle)
+        assert tuple(reader.fieldnames or ()) == OUTPUT_COLUMNS
+        rows = list(reader)
+
+    assert len(rows) == 2000
+    assert rows[0]["bond_id"] == "BOND_0000"
 
     summary = json.loads(summary_json.read_text(encoding="utf-8"))
-    assert summary["total"] == 2
+    assert summary["total"] == 2000
+    assert summary["ok"] + summary["error"] == 2000
+    assert summary["error"] > 0
+    assert sum(summary["error_histogram"].values()) == summary["error"]
+    assert "CURVE_EXTRAPOLATED" in summary["warning_histogram"]
 
+    # Deterministic: no timestamps or timings leaked into outputs.
+    summary_text = summary_json.read_text(encoding="utf-8").lower()
+    assert "timestamp" not in summary_text
+    assert "elapsed" not in summary_text
+
+    # Check 10-decimal formatting on OK rows and blank numeric fields on ERROR rows.
+    for row in rows:
+        if row["status"] == "OK":
+            assert len(row["accrued"].split(".")[1]) == 10
+            assert len(row["curve_dirty_price"].split(".")[1]) == 10
+        else:
+            assert row["error_code"] != ""
+            assert row["accrued"] == ""
+            assert row["dirty_price"] == ""
+            assert row["curve_dirty_price"] == ""
+
+
+def test_cli_strict_curve_and_env_vars_and_second_seed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bonds_path = tmp_path / "seed999_bonds.csv"
+    curve_path = tmp_path / "seed999_curve.csv"
+    out_dir = tmp_path / "seed999_out"
+    write_sample_dataset(bonds_path, curve_path, n=300, seed=999, include_bad_rows=True)
+
+    monkeypatch.setenv("BONDPRICER_BONDS", str(bonds_path))
+    monkeypatch.setenv("BONDPRICER_CURVE", str(curve_path))
+    monkeypatch.setenv("BONDPRICER_OUT", str(out_dir))
+
+    # Run via env-var defaults with --strict-curve
+    rc = main(["price", "--strict-curve"])
+    assert rc == 0
+
+    with bonds_path.open("r", encoding="utf-8", newline="") as handle:
+        input_ids = [r["bond_id"] for r in csv.DictReader(handle)]
+    with (out_dir / "results.csv").open("r", encoding="utf-8", newline="") as handle:
+        output_ids = [r["bond_id"] for r in csv.DictReader(handle)]
+    assert output_ids == input_ids
+
+    summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["total"] == 300
+    assert summary["strict_curve"] is True
+    assert summary["error_histogram"].get("CURVE_RANGE_EXCEEDED", 0) > 0
+
+
+def test_cli_demand_smoke(tmp_path: Path) -> None:
+    out_dir = tmp_path / "out"
     rc_demand = main(["demand", "--out", str(out_dir)])
     assert rc_demand == 0
     assert (out_dir / "demand.json").is_file()
 
 
-def test_cli_missing_file_returns_exit_code_2(tmp_path: Path) -> None:
-    rc = main(["price", "--bonds", str(tmp_path / "missing.csv"), "--out", str(tmp_path / "out")])
-    assert rc == 2
+def test_cli_fatal_errors_return_exit_code_2(tmp_path: Path) -> None:
+    rc_missing = main(["price", "--bonds", str(tmp_path / "missing.csv"), "--out", str(tmp_path / "out")])
+    assert rc_missing == 2
+
+    bad_curve = tmp_path / "bad_curve.csv"
+    bad_curve.write_text("tenor_years,zero_rate\n1.0,0.05\n0.5,0.04\n", encoding="utf-8")
+    rc_curve = main(["price", "--curve", str(bad_curve), "--out", str(tmp_path / "out")])
+    assert rc_curve == 2
