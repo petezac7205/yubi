@@ -58,6 +58,13 @@ python -m pytest -q
 - **QuantLib Comparison Notes:** Because regular `ACT/365F`/`ACT/360` coupons are fixed at `100 * r / f` (rather than day-count-prorated) and discounting uses `w + (i - 1)` integer periods (rather than per-period day-count fractions), prices differ slightly from QuantLib's `FixedRateBond` defaults on non-ICMA conventions while matching QuantLib `ACT/ACT ICMA` (including short first stubs).
 - **Risk Measures:** Macaulay duration, Modified duration (`Mac / (1 + y/f)`), convexity, and DV01 (`Mod * Dirty * 1e-4`) are all computed relative to dirty price without intermediate rounding.
 
+## Development & Verification Methodology (TDD)
+Built using **Test-Driven Development (TDD)** across gated phases (`tests/` = 62 automated tests):
+- **Phase 0–1:** Hand-derived day counts (`test_daycount.py`), backward schedules & validation (`test_schedule.py`), submission compliance (`test_submission_md.py`).
+- **Phase 2:** `Decimal(50)` hand-derived pricing, finite-difference risk checks, zero-curve & bisection solver tests (`test_reference.py`, `test_curve.py`, `test_solver.py`), plus Hypothesis property invariants (`test_invariants.py`).
+- **Phase 3–4:** 600-bond `Decimal` vs. NumPy parity & error-isolation (`test_engine.py`), multi-seed CLI end-to-end verification (`test_cli_e2e.py`).
+- **Phase 5–6:** Throughput/latency benchmarks (`test_bench.py`) and synthetic demand/elasticity finite-difference checks (`test_demand.py`).
+
 ## Assumptions & Limitations
 - Input format defaults to the CSV schema behind `src/bondpricer/io.py`.
 - **Demand & Elasticity Limitations (`demand.py`):** Order-book `(spread, quantity)` data is synthetic (`Q = A * exp(beta * s) * lognormal_noise`, unless supplied via `--book`) and not calibrated to real order books; credit spread is the sole demand driver; log-linear demand has no saturation cap, investor heterogeneity, or allocation rules; and reported elasticity `-beta / D_s` is local around the evaluation spread. No clearing-spread or proceeds optimization is performed.
