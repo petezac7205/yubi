@@ -19,6 +19,7 @@ REQUIRED_BOND_COLUMNS = (
 )
 
 REQUIRED_CURVE_COLUMNS = ("tenor_years", "zero_rate")
+REQUIRED_BOOK_COLUMNS = ("spread", "quantity")
 
 OUTPUT_COLUMNS = (
     "bond_id",

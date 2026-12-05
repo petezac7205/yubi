@@ -1,6 +1,10 @@
 """Fast smoke tests for the benchmark runner."""
 
+import json
+from pathlib import Path
+
 from bondpricer.bench import format_benchmark_report, run_benchmarks
+from bondpricer.cli import main
 
 
 def test_run_benchmarks_structure_and_report() -> None:
@@ -27,3 +31,23 @@ def test_run_benchmarks_structure_and_report() -> None:
     text = format_benchmark_report(report)
     assert "Portfolio Throughput" in text
     assert "Batch Latency" in text
+
+
+def test_cli_bench_writes_json_output(tmp_path: Path, monkeypatch) -> None:
+    # Keep test fast by running small sizes via bench helper, while exercising CLI --out path.
+    out_dir = tmp_path / "bench_out"
+    monkeypatch.setattr(
+        "bondpricer.cli.run_benchmarks",
+        lambda latency_repeats=25, subset_size=500: run_benchmarks(
+            portfolio_sizes=(100,),
+            latency_batch_size=50,
+            latency_repeats=2,
+            subset_size=20,
+        ),
+    )
+    rc = main(["bench", "--out", str(out_dir)])
+    assert rc == 0
+    bench_json = out_dir / "bench.json"
+    assert bench_json.is_file()
+    data = json.loads(bench_json.read_text(encoding="utf-8"))
+    assert data["portfolios"][0]["n_bonds"] == 100

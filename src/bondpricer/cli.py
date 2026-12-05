@@ -6,11 +6,19 @@ import sys
 from pathlib import Path
 
 from bondpricer.bench import format_benchmark_report, run_benchmarks
+from bondpricer.bond import BondValidationError, parse_bond_row
 from bondpricer.curve import ZeroCurve
+from bondpricer.demand import (
+    DEMAND_LIMITATIONS,
+    OrderBookPoint,
+    analyze_bond_demand,
+    generate_synthetic_order_book,
+)
 from bondpricer.engine import price_batch_rows
 from bondpricer.errors import FatalInputError
 from bondpricer.io import (
     REQUIRED_BOND_COLUMNS,
+    REQUIRED_BOOK_COLUMNS,
     REQUIRED_CURVE_COLUMNS,
     build_pricing_summary,
     output_row_to_dict,
@@ -53,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
     demand_p.add_argument("--book", type=Path, default=None)
 
     bench_p = subparsers.add_parser("bench", help="Run synthetic portfolio benchmarks")
-    bench_p.add_argument("--out", type=Path, default=None)
+    bench_p.add_argument("--out", type=Path, default=_default_out_path())
     bench_p.add_argument("--repeats", type=int, default=25)
     bench_p.add_argument("--subset", type=int, default=500)
     return parser
@@ -76,18 +84,76 @@ def _run_price(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run_demand_stub(args: argparse.Namespace) -> int:
+def _load_order_book_csv(path: Path) -> list[OrderBookPoint]:
+    raw_rows = read_csv_rows(path, REQUIRED_BOOK_COLUMNS)
+    points: list[OrderBookPoint] = []
+    for idx, row in enumerate(raw_rows):
+        try:
+            spread = float((row.get("spread") or "").strip())
+            quantity = float((row.get("quantity") or "").strip())
+        except ValueError as exc:
+            raise FatalInputError(f"Invalid numeric value in order book row {idx}: {row!r}") from exc
+        points.append(OrderBookPoint(spread=spread, quantity=quantity))
+    return points
+
+
+def _run_demand(args: argparse.Namespace) -> int:
     bond_rows = read_csv_rows(args.bonds, REQUIRED_BOND_COLUMNS)
-    _curve_rows = read_csv_rows(args.curve, REQUIRED_CURVE_COLUMNS)
+    curve_rows = read_csv_rows(args.curve, REQUIRED_CURVE_COLUMNS)
     if not bond_rows:
         raise FatalInputError("Bonds CSV contains no rows")
-    target_id = args.bond_id or bond_rows[0]["bond_id"]
+    curve = ZeroCurve.from_csv_rows(curve_rows)
+
+    if args.bond_id is not None:
+        matched = [r for r in bond_rows if (r.get("bond_id") or "").strip() == args.bond_id]
+        if not matched:
+            raise FatalInputError(f"Reference bond_id not found in {args.bonds}: {args.bond_id!r}")
+        target_row = matched[0]
+    else:
+        target_row = bond_rows[0]
+
+    try:
+        spec = parse_bond_row(target_row)
+    except BondValidationError as exc:
+        raise FatalInputError(
+            f"Reference bond {target_row.get('bond_id', '')!r} is invalid: {exc.code.value}: {exc.message}"
+        ) from exc
+
+    if args.book is not None:
+        book = _load_order_book_csv(args.book)
+        book_source = str(args.book)
+    else:
+        book = generate_synthetic_order_book(seed=args.seed)
+        book_source = "synthetic"
+
+    fit, analysis = analyze_bond_demand(spec, curve, book)
     payload = {
-        "bond_id": target_id,
-        "seed": args.seed,
-        "status": "PHASE0_STUB",
+        "bond_id": analysis.bond_id,
+        "book_source": book_source,
+        "seed": None if args.book is not None else args.seed,
+        "fit": {
+            "A": round(fit.amplitude_a, 10),
+            "beta": round(fit.beta, 10),
+            "r_squared": round(fit.r_squared, 10),
+            "n": fit.n,
+        },
+        "elasticity": {
+            "eval_spread": round(analysis.eval_spread, 10),
+            "dirty_price": round(analysis.dirty_price, 10),
+            "spread_duration": round(analysis.spread_duration, 10),
+            "price_elasticity": round(analysis.elasticity, 10),
+            "finite_diff_elasticity": round(analysis.elasticity_fd, 10),
+            "abs_fd_diff": float(abs(analysis.elasticity - analysis.elasticity_fd)),
+            "classification": analysis.classification,
+        },
+        "limitations": list(DEMAND_LIMITATIONS),
     }
-    write_json_output(args.out / "demand.json", payload)
+    out_path = write_json_output(args.out / "demand.json", payload)
+    print(
+        f"Demand fit for {analysis.bond_id}: beta={fit.beta:.4f}, R2={fit.r_squared:.4f}, "
+        f"eps={analysis.elasticity:.4f} ({analysis.classification}) -> {out_path}",
+        file=sys.stderr,
+    )
     return 0
 
 
@@ -98,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "price":
             return _run_price(args)
         if args.command == "demand":
-            return _run_demand_stub(args)
+            return _run_demand(args)
         if args.command == "bench":
             report = run_benchmarks(
                 latency_repeats=args.repeats,

@@ -21,12 +21,14 @@ Requires Python 3.11 and pinned packages from `requirements-dev.txt`:
 ```bash
 make run-local
 make test-local
+make bench-local
 ```
 On Windows PowerShell without `make`:
 ```powershell
 $env:PYTHONPATH="src"
 python -m bondpricer price --out out
 python -m bondpricer demand --out out
+python -m bondpricer bench --out out
 python -m pytest -q
 ```
 
@@ -35,7 +37,8 @@ python -m pytest -q
   - Writes `results.csv` (10 decimal places, exact input order) and `summary.json` (`total`, `ok`, `error`, `error_histogram`, `warning_histogram`, `strict_curve`).
   - Prints timing diagnostics to `stderr` only (no timestamps or timings in output files).
 - `python -m bondpricer demand --bonds PATH --curve PATH --out PATH [--bond-id ID] [--seed N] [--book PATH]`
-- `python -m bondpricer bench`
+- `python -m bondpricer bench [--out PATH] [--repeats N] [--subset N]`
+  - Prints hardware/runtime info, `10k`/`100k` per-stage throughput, `p50`/`p95`/`p99` batch latency, and oracle speedup, and preserves JSON output at `<out>/bench.json` (default `out/bench.json`).
 - Environment variable equivalents: `BONDPRICER_BONDS`, `BONDPRICER_CURVE`, `BONDPRICER_OUT` (defaults point to `src/bondpricer/sample_data/`).
 
 ## Architecture Flow
@@ -46,6 +49,8 @@ python -m pytest -q
 5. **`reference.py`**: Single-bond `Decimal(50)` oracle executing the entire pricing, curve, Z-spread, and risk pipeline inside one 50-digit `localcontext`.
 6. **`engine.py`**: Stateless single-process `float64` NumPy batch engine flattening remaining cash flows with `np.bincount` grouped sums, `np.interp`, and vectorized bisection while masking out invalid rows and preserving exact input order.
 7. **`sample_data/generator.py`**: Deterministic seeded generator producing the bundled 2,000-bond mixed portfolio (including deliberately invalid rows and missing quotes).
+8. **`bench.py`**: Reproducible benchmark harness recording hardware/runtime versions, per-stage throughput (`10k`/`100k`), `1k` batch tail latency, and `Decimal(50)` vs. NumPy speedup (`212.0x` on 500 valid bonds; `5,560` bonds/s on 10k and `4,503` bonds/s on 100k end-to-end).
+9. **`demand.py`**: Seeded synthetic order-book generator (`Q = A * exp(beta * s) * lognormal_noise`), OLS log-linear fit (`beta > 0`), curve spread duration `D_s`, and analytic price elasticity `-beta / D_s` cross-checked against finite differences.
 
 ## Conventions & Pricing Rules
 - **Face & Redemption:** Fixed at `100` per bond. Regular coupons equal `100 * coupon_rate / f` independent of day-count; short first stubs prorate via `100 * coupon_rate * yf(issue, first_coupon)`.
@@ -54,7 +59,7 @@ python -m pytest -q
 
 ## Assumptions & Limitations
 - Input format defaults to the CSV schema behind `src/bondpricer/io.py`.
-- "Price elasticity of demand" uses the log-linear synthetic order-book model in `demand.py`.
+- **Demand & Elasticity Limitations (`demand.py`):** Order-book `(spread, quantity)` data is synthetic (`Q = A * exp(beta * s) * lognormal_noise`, unless supplied via `--book`) and not calibrated to real order books; credit spread is the sole demand driver; log-linear demand has no saturation cap, investor heterogeneity, or allocation rules; and reported elasticity `-beta / D_s` is local around the evaluation spread. No clearing-spread or proceeds optimization is performed.
 - **Solver bracket limitation:** Both yield and Z-spread bisection search the supported range `[-0.5, 10.0]` (`-50%` to `1000%`); valid roots outside this range report `SOLVER_NOT_BRACKETED`.
 - **`30U/360` vs. Excel `DAYS360`:** Implements the four sequential US/NASD rules (not ISDA Bond Basis). For non-Feb-to-Feb month-end spans such as `2022-08-31` to `2023-02-28`, those four rules yield `178` days, whereas spreadsheet `DAYS360(..., FALSE)` adjusts `2023-02-28` to `30` and returns `180`.
 - **Zero-curve extrapolation:** Short-end (`t <= t_min`) is flat and silent; long-end (`t > t_max`) is flat with `CURVE_EXTRAPOLATED` warning normally, or `CURVE_RANGE_EXCEEDED` error under `--strict-curve`.

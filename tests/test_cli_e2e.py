@@ -79,11 +79,45 @@ def test_cli_strict_curve_and_env_vars_and_second_seed(
     assert summary["error_histogram"].get("CURVE_RANGE_EXCEEDED", 0) > 0
 
 
-def test_cli_demand_smoke(tmp_path: Path) -> None:
+def test_cli_demand_e2e_and_custom_book(tmp_path: Path) -> None:
     out_dir = tmp_path / "out"
-    rc_demand = main(["demand", "--out", str(out_dir)])
+    rc_demand = main(["demand", "--out", str(out_dir), "--seed", "42"])
     assert rc_demand == 0
-    assert (out_dir / "demand.json").is_file()
+
+    demand_path = out_dir / "demand.json"
+    assert demand_path.is_file()
+    data = json.loads(demand_path.read_text(encoding="utf-8"))
+    assert data["bond_id"] == "BOND_0000"
+    assert data["book_source"] == "synthetic"
+    assert data["fit"]["beta"] > 0.0
+    assert data["elasticity"]["spread_duration"] > 0.0
+    assert data["elasticity"]["abs_fd_diff"] <= 1e-8
+    assert data["elasticity"]["classification"] in ("elastic", "inelastic")
+    assert len(data["limitations"]) >= 4
+
+    # Custom CSV order book with negative slope triggers fatal exit code 2.
+    bad_book = tmp_path / "bad_book.csv"
+    bad_book.write_text("spread,quantity\n0.01,200\n0.02,100\n", encoding="utf-8")
+    rc_bad = main(["demand", "--out", str(out_dir), "--book", str(bad_book)])
+    assert rc_bad == 2
+
+    # Valid custom CSV order book with explicit bond_id succeeds.
+    good_book = tmp_path / "good_book.csv"
+    good_book.write_text("spread,quantity\n0.01,100\n0.02,200\n0.03,400\n", encoding="utf-8")
+    rc_good = main([
+        "demand",
+        "--out",
+        str(tmp_path / "out_book"),
+        "--bond-id",
+        "BOND_0001",
+        "--book",
+        str(good_book),
+    ])
+    assert rc_good == 0
+    data_book = json.loads((tmp_path / "out_book" / "demand.json").read_text(encoding="utf-8"))
+    assert data_book["bond_id"] == "BOND_0001"
+    assert data_book["seed"] is None
+    assert abs(data_book["fit"]["r_squared"] - 1.0) <= 1e-9
 
 
 def test_cli_fatal_errors_return_exit_code_2(tmp_path: Path) -> None:
