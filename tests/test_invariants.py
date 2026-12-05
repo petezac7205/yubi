@@ -9,6 +9,7 @@ from hypothesis import strategies as st
 from bondpricer.bond import BondSpec
 from bondpricer.curve import CurvePillar, ZeroCurve
 from bondpricer.daycount import DECIMAL_PREC, DayCount, year_fraction
+from bondpricer.engine import price_batch_rows
 from bondpricer.reference import price_bond_reference
 from bondpricer.schedule import Adjustment, adjust_date, generate_schedule, is_business_day, period_coupon
 
@@ -256,4 +257,46 @@ def test_curve_invariants_and_monotonicity_in_z_spread() -> None:
     # Same market dirty price against a higher zero curve requires a lower Z-spread.
     assert res_high.z_spread < res_low.z_spread
     assert res_high.curve_dirty_price < res_low.curve_dirty_price
+
+
+def test_engine_repeated_run_determinism_and_isolation() -> None:
+    rows = [
+        {
+            "bond_id": "D1",
+            "issue_date": "2022-01-15",
+            "maturity_date": "2027-01-15",
+            "coupon_rate": "0.05",
+            "frequency": "2",
+            "day_count": "30U/360",
+            "settlement_date": "2024-07-15",
+            "quote_yield": "0.048",
+        },
+        {
+            "bond_id": "BAD",
+            "issue_date": "2022-01-15",
+            "maturity_date": "2027-01-15",
+            "coupon_rate": "bad",
+            "frequency": "2",
+            "day_count": "30U/360",
+            "settlement_date": "2024-07-15",
+        },
+        {
+            "bond_id": "D2",
+            "issue_date": "2023-03-01",
+            "maturity_date": "2028-03-01",
+            "coupon_rate": "0.062",
+            "frequency": "4",
+            "day_count": "ACT/ACT ICMA",
+            "settlement_date": "2025-05-01",
+            "quote_clean_price": "101.25",
+        },
+    ]
+    run1, _ = price_batch_rows(rows, _DEFAULT_CURVE)
+    run2, _ = price_batch_rows(rows, _DEFAULT_CURVE)
+    assert run1 == run2
+    assert [r.bond_id for r in run1] == ["D1", "BAD", "D2"]
+
+    # Removing BAD row must leave D1 and D2 bit-for-bit identical.
+    clean_run, _ = price_batch_rows([rows[0], rows[2]], _DEFAULT_CURVE)
+    assert clean_run == [run1[0], run1[2]]
 

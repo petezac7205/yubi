@@ -45,9 +45,24 @@ def bisect_decimal(
         f_hi = fn(hi)
 
         if f_lo == target:
+            if f_lo <= f_hi:
+                raise SolverError(
+                    ErrorCode.INVALID_FIELD,
+                    "bisect_decimal requires a strictly decreasing function on [low, high]",
+                )
             return lo
         if f_hi == target:
+            if f_lo <= f_hi:
+                raise SolverError(
+                    ErrorCode.INVALID_FIELD,
+                    "bisect_decimal requires a strictly decreasing function on [low, high]",
+                )
             return hi
+        if f_lo <= f_hi:
+            raise SolverError(
+                ErrorCode.INVALID_FIELD,
+                "bisect_decimal requires a strictly decreasing function on [low, high]",
+            )
         if target > f_lo or target < f_hi:
             raise SolverError(
                 ErrorCode.SOLVER_NOT_BRACKETED,
