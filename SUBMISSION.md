@@ -28,10 +28,16 @@ CLI (`python -m bondpricer {price,demand,bench}`) accepting explicit path flags 
 - **Concurrency Position:** Execution is single-process, pure, and stateless with zero shared mutable state, making row-level parallelism safe without synchronization.
 
 ## 6. Empirical Benchmarks & Performance Metrics
-To be completed in Phase 5 (`make bench`).
+- **Environment:** Native Windows 10 (`AMD Ryzen 5 5500U`, 12 logical cores, 5.85 GB RAM), Python 3.11.9, NumPy 2.4.6; 8-pillar curve (`0.25Y–10Y`), mixed conventions (`seed=100,101,202,303`, ~3.7% invalid rows).
+- **10k Bonds (`9,603` OK, `397` ERROR):** `parse=0.066s`, `schedule=1.300s`, `solve=0.204s`, `write=0.112s`, `e2e=1.760s` (**`5,682` bonds/s**).
+- **100k Bonds (`96,374` OK, `3,626` ERROR):** `parse=0.688s`, `schedule=13.165s`, `solve=3.256s`, `write=1.075s`, `e2e=19.222s` (**`5,202` bonds/s**).
+- **1k-Bond Batch Latency (25 repeats post-warmup):** `p50=172.77 ms`, `p95=191.71 ms`, `p99=197.86 ms`.
+- **Oracle Speedup (500 valid bonds):** `Decimal(50)` `17.1196s` vs. NumPy batch `0.0768s` (**`223.01x`**).
 
 ## 7. Trade-Off Analysis & Scalability Limits
-To be completed in Phase 5–7.
+- **Trade-offs:** Plain bisection trades Newton-Raphson's fewer iterations (~5–8 vs. ~44) for guaranteed convergence without derivative singularities or divergence on negative yields/long bonds; `np.bincount` over 1D flat arrays avoids `2D` padding memory waste (`O(total_cfs)` vs. `O(N * max_cfs)`).
+- **10x Bottlenecks (1M bonds):** Measured 100k timings show Python-level schedule construction dominates (`68.5%`, `13.17s`), followed by bisection's fixed ~44 vectorized passes (`16.9%`, `3.26s`), then CSV I/O and flat-array memory (`~9%`).
+- **Remediation:** Because rows are independent and stateless, chunking inputs across ordered multiprocessing workers yields deterministic bit-identical outputs regardless of worker count; vectorizing regular schedule math (or Cython/Rust date kernels) removes the Python loop bottleneck.
 
 ## 8. AI Assistance Audit Log (Mandatory)
 To be completed from `.ai_log.md` in Phase 7.

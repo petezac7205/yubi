@@ -5,6 +5,7 @@ import os
 import sys
 from pathlib import Path
 
+from bondpricer.bench import format_benchmark_report, run_benchmarks
 from bondpricer.curve import ZeroCurve
 from bondpricer.engine import price_batch_rows
 from bondpricer.errors import FatalInputError
@@ -51,7 +52,10 @@ def build_parser() -> argparse.ArgumentParser:
     demand_p.add_argument("--seed", type=int, default=42)
     demand_p.add_argument("--book", type=Path, default=None)
 
-    subparsers.add_parser("bench", help="Run synthetic portfolio benchmarks")
+    bench_p = subparsers.add_parser("bench", help="Run synthetic portfolio benchmarks")
+    bench_p.add_argument("--out", type=Path, default=None)
+    bench_p.add_argument("--repeats", type=int, default=25)
+    bench_p.add_argument("--subset", type=int, default=500)
     return parser
 
 
@@ -96,7 +100,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "demand":
             return _run_demand_stub(args)
         if args.command == "bench":
-            print("Benchmark suite will be implemented in Phase 5.", file=sys.stderr)
+            report = run_benchmarks(
+                latency_repeats=args.repeats,
+                subset_size=args.subset,
+            )
+            print(format_benchmark_report(report))
+            if args.out is not None:
+                write_json_output(args.out / "bench.json", report)
             return 0
     except FatalInputError as exc:
         print(f"FATAL: {exc}", file=sys.stderr)
