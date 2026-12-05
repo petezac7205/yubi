@@ -1,0 +1,11 @@
+.git
+.gitignore
+.notes.md
+.ai_log.md
+out
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+.hypothesis

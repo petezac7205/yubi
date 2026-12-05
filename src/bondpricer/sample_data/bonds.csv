@@ -1,0 +1,3 @@
+bond_id,issue_date,maturity_date,coupon_rate,frequency,day_count,settlement_date,eom,adjustment,quote_yield,quote_clean_price
+BOND_001,2023-01-15,2028-01-15,0.05,2,30U/360,2025-07-15,false,NONE,0.05,
+BOND_002,2022-06-01,2027-06-01,0.045,2,ACT/ACT ICMA,2025-07-15,false,MODIFIED_FOLLOWING,,99.25

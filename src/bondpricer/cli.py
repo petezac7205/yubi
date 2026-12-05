@@ -1,0 +1,104 @@
+"""CLI entry points for `bondpricer`."""
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+from bondpricer.errors import FatalInputError
+from bondpricer.io import (
+    OUTPUT_COLUMNS,
+    REQUIRED_BOND_COLUMNS,
+    REQUIRED_CURVE_COLUMNS,
+    read_csv_rows,
+    write_json_output,
+    write_pricing_outputs,
+)
+
+SAMPLE_DIR = Path(__file__).resolve().parent / "sample_data"
+
+
+def _default_bonds_path() -> Path:
+    return Path(os.environ.get("BONDPRICER_BONDS", str(SAMPLE_DIR / "bonds.csv")))
+
+
+def _default_curve_path() -> Path:
+    return Path(os.environ.get("BONDPRICER_CURVE", str(SAMPLE_DIR / "curve.csv")))
+
+
+def _default_out_path() -> Path:
+    return Path(os.environ.get("BONDPRICER_OUT", "out"))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="bondpricer", description="Yubi Bond Pricing Engine")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    price_p = subparsers.add_parser("price", help="Price a batch of bonds")
+    price_p.add_argument("--bonds", type=Path, default=_default_bonds_path())
+    price_p.add_argument("--curve", type=Path, default=_default_curve_path())
+    price_p.add_argument("--out", type=Path, default=_default_out_path())
+    price_p.add_argument("--strict-curve", action="store_true")
+
+    demand_p = subparsers.add_parser("demand", help="Fit synthetic demand and elasticity")
+    demand_p.add_argument("--bonds", type=Path, default=_default_bonds_path())
+    demand_p.add_argument("--curve", type=Path, default=_default_curve_path())
+    demand_p.add_argument("--out", type=Path, default=_default_out_path())
+    demand_p.add_argument("--bond-id", type=str, default=None)
+    demand_p.add_argument("--seed", type=int, default=42)
+    demand_p.add_argument("--book", type=Path, default=None)
+
+    subparsers.add_parser("bench", help="Run synthetic portfolio benchmarks")
+    return parser
+
+
+def _run_price_stub(args: argparse.Namespace) -> int:
+    bond_rows = read_csv_rows(args.bonds, REQUIRED_BOND_COLUMNS)
+    _curve_rows = read_csv_rows(args.curve, REQUIRED_CURVE_COLUMNS)
+    results = []
+    for row in bond_rows:
+        out_row = {col: "" for col in OUTPUT_COLUMNS}
+        out_row["bond_id"] = row["bond_id"]
+        out_row["status"] = "OK"
+        results.append(out_row)
+    summary = {
+        "total": len(results),
+        "ok": len(results),
+        "error": 0,
+        "error_histogram": {},
+        "strict_curve": bool(args.strict_curve),
+    }
+    write_pricing_outputs(args.out, results, summary)
+    return 0
+
+
+def _run_demand_stub(args: argparse.Namespace) -> int:
+    bond_rows = read_csv_rows(args.bonds, REQUIRED_BOND_COLUMNS)
+    _curve_rows = read_csv_rows(args.curve, REQUIRED_CURVE_COLUMNS)
+    if not bond_rows:
+        raise FatalInputError("Bonds CSV contains no rows")
+    target_id = args.bond_id or bond_rows[0]["bond_id"]
+    payload = {
+        "bond_id": target_id,
+        "seed": args.seed,
+        "status": "PHASE0_STUB",
+    }
+    write_json_output(args.out / "demand.json", payload)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "price":
+            return _run_price_stub(args)
+        if args.command == "demand":
+            return _run_demand_stub(args)
+        if args.command == "bench":
+            print("Benchmark suite will be implemented in Phase 5.", file=sys.stderr)
+            return 0
+    except FatalInputError as exc:
+        print(f"FATAL: {exc}", file=sys.stderr)
+        return 2
+    return 1

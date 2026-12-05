@@ -1,0 +1,11 @@
+.notes.md
+.ai_log.md
+out/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.hypothesis/
+.DS_Store
