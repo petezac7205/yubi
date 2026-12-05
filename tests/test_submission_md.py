@@ -43,3 +43,17 @@ def test_submission_md_headers_and_sections_in_order() -> None:
         assert idx != -1, f"Missing required section heading: {heading}"
         positions.append(idx)
     assert positions == sorted(positions), "Required sections are out of order"
+
+
+def test_submission_md_has_no_placeholders() -> None:
+    text = SUBMISSION_PATH.read_text(encoding="utf-8")
+    for token in (
+        "[Full Name]",
+        "[College Name",
+        "[URL]",
+        "[Exact 7-to-40",
+        "To be completed",
+    ):
+        assert token not in text, f"Unresolved placeholder found: {token}"
+    match = re.search(r"^Target Commit Hash:\s*([0-9a-f]{7,40})\b", text, flags=re.MULTILINE)
+    assert match is not None, "Target Commit Hash must be a valid 7-to-40 hex SHA"
